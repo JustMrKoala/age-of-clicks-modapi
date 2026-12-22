@@ -82,9 +82,9 @@ final class CentralServer {
         });
     }
 
-    CompletableFuture<Created> create(String name, String scenario, int needed, String host) {
+    CompletableFuture<Created> create(String name, String scenario, int needed, String host, String language) {
         String body = "{\"name\":" + json(name) + ",\"scenario\":" + json(scenario) + ",\"needed\":" + needed
-                + ",\"host\":" + json(host) + "}";
+                + ",\"host\":" + json(host) + ",\"language\":" + json(language) + "}";
         return send(HttpRequest.newBuilder(URI.create(base + "/lobbies")).header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)))
                 .thenApply(j -> new Created(j.getString("id"), j.getInt("port"), j.getString("token")));

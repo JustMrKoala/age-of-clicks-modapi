@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
@@ -33,7 +34,8 @@ import java.util.concurrent.Executors;
  * <pre>
  * GET  /api/info                 server name, scenarios, free slots
  * GET  /api/lobbies              open lobbies and matches
- * POST /api/lobbies              {"name","scenario","needed","host"} -> {"id","port","token"}
+ * POST /api/lobbies              {"name","scenario","needed","host","language"} -> {"id","port","token"}
+ *                                 language = the creator's game language; the match uses it for country names
  *                                 needed 0 = starts only when the creator starts it; host = creator's player name
  * POST /api/lobbies/{id}/start   header X-Lobby-Token: start now (creator only)
  * POST /api/lobbies/{id}/players header X-Lobby-Token, {"needed"}: change when it starts by itself (creator only)
@@ -224,6 +226,9 @@ public final class LobbyService {
         Scenario scenario = scenarios.stream().filter(s -> s.path().equals(scenarioPath)).findFirst().orElse(null);
         int needed = body.getInt("needed", 2);
         String host = clean(body.getString("host", ""), 32);
+        // Loaders before 0.9.3 do not send it; those matches keep the game's own default.
+        String language = body.getString("language", "RU").toUpperCase(Locale.ROOT);
+        if (!List.of(ru.ius.david.cgs.game.SettingsManager.SUPPORTED_LANGUAGES).contains(language)) language = "EN";
         if (scenario == null) {
             send(ex, 400, error("That scenario is not offered on this server."));
             return;
@@ -242,7 +247,9 @@ public final class LobbyService {
         String token = Long.toString(random.nextLong() & Long.MAX_VALUE, 36) + Long.toString(random.nextLong() & Long.MAX_VALUE, 36);
         File status = new File(lobbyDir, id + ".json");
         List<String> cmd = List.of(java, "-Xmx" + memory, "-javaagent:aoc-server.jar",
+                "-Daoc.netpatches=" + aoc.net.NetPatches.enabled(), "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
                 "-Daoc.port=" + port, "-Daoc.name=" + name, "-Daoc.scenario=" + scenario.path(), "-Daoc.host_player=" + host,
+                "-Daoc.language=" + language,
                 "-Daoc.min_players=" + needed, "-Daoc.require_ready=false", "-Daoc.idle_timeout=" + idleTimeout,
                 "-Daoc.status=" + status.getPath(), "-cp", "aoc-server.jar" + File.pathSeparator + gameJar,
                 "aoc.server.DedicatedServer", "-");

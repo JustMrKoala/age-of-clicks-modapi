@@ -20,7 +20,7 @@ import java.util.Properties;
  * waiting" while countries are picked, checks that game days advance, saves screenshots in
  * {@code mods/aoc-loader/mptest/} and closes the game. Keys: {@code scenario} (scenarios/1x1/),
  * {@code needed} (5), {@code waitPlayers} (seconds to wait in the lobby for other clients, 0),
- * {@code seconds} (play time, 20).
+ * {@code seconds} (play time, 20), {@code language} (the match's, e.g. DE; default the game's own).
  */
 final class MultiplayerSelfTest {
     private enum Step { MENU, CREATING, LOBBY, PICKING, PLAYING, CLOSING, DONE }
@@ -31,6 +31,7 @@ final class MultiplayerSelfTest {
     private float clock;
     private String shot;
     private int startDay = -1;
+    private long startGold = -1;
     private boolean pressed, failed;
 
     private MultiplayerSelfTest(File cfg, File out) throws Exception {
@@ -50,6 +51,7 @@ final class MultiplayerSelfTest {
         try {
             Log.info("MPTEST active: " + cfg);
             MultiplayerSelfTest test = new MultiplayerSelfTest(cfg, new File(gameDir, "mods/aoc-loader/mptest"));
+            MultiplayerTestWindow.testLanguage = test.p.getProperty("language");
             // One run per trigger file: a test left armed would take over the player's next game.
             cfg.delete();
             return test;
@@ -123,12 +125,20 @@ final class MultiplayerSelfTest {
                 next(Step.PLAYING);
             }
             case PLAYING -> {
+                if (startGold < 0 && clock > 5 && GameManager.getInstance().isLocalPlayerConfirmedByHost()
+                        && GameManager.getInstance().getPlayerCountry() != null) {
+                    startGold = GameManager.getInstance().getPlayerCountry().getGold();
+                }
                 if (clock < Float.parseFloat(p.getProperty("seconds", "20"))) return;
                 int day = GameManager.getInstance().getGameDays();
                 boolean picking = MultiplayerTestWindow.pickingCountries();
-                boolean pass = day > startDay && !picking;
+                // Days also advance for a player the server does not know; gold only comes from its snapshots.
+                GameManager gm = GameManager.getInstance();
+                boolean known = gm.isLocalPlayerConfirmedByHost();
+                long gold = gm.getPlayerCountry() == null ? 0 : gm.getPlayerCountry().getGold();
+                boolean pass = day > startDay && !picking && known && startGold >= 0 && gold > startGold;
                 Log.info("MPTEST RESULT: " + (pass ? "PASS" : "FAIL") + " - days " + startDay + " -> " + day
-                        + ", still picking=" + picking + ", playing as " + GameManager.getInstance().getLocalPlayerCountryName());
+                        + ", known to the server=" + known + ", gold " + startGold + " -> " + gold + ", still picking=" + picking + ", playing as " + GameManager.getInstance().getLocalPlayerCountryName());
                 shot = "play";
                 next(Step.CLOSING);
             }

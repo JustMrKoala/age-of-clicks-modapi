@@ -300,6 +300,28 @@ from the nearest towns when none is known. Never key towns by name alone.
   on the creator's button) and the creator changes it in the lobby panel (- / +):
   `POST /api/lobbies/{id}/players` with the token, which the lobby service passes on as the
   match console command `players <n>`.
+- Repairs of the game's own multiplayer live in `shared/src/aoc/net` (compiled into the loader AND the
+  server jar, applied by `NetPatches`; `-Daoc.netpatches=false` switches them off for a comparison).
+  Found on 2026-12-22 in the logs of three real matches; earlier tests missed them because every
+  headless player ran in the same language as the server and never fought:
+  - Country names are translated, and they are the KEY of a country in snapshots and actions. The
+    headless server ran in Russian, so an English client matched no country: no gold, clicks did
+    nothing, every action refused ("tried to spoof action from country GERMANY"). Now a lobby has a
+    language (its creator's), each client tells its own in the join request's unused
+    `graphicsQuality`, and `MatchLanguage` loads the names in the host's language. Map labels
+    are then in the match's language, menus stay in the player's. A lobby made by a loader older
+    than 0.9.3 stays Russian, and older loaders only work when their game has the match's language.
+  - `GameServer` only counts days and runs actions. Wars, autoclickers, construction, cities and army
+    upkeep are moved by the host's MapScreen, which a windowless server does not have, so no front
+    ever moved. `Simulation` does those parts (2 to 5% of a desktop core on Modern World; the match
+    log has a "Simulation" line per minute with load and skipped time).
+  - `GameServer` refuses attack clicks stronger than 1000, which normal upgrades pass quickly;
+    `ActionGuard` scales the limit with the country.
+  - A country changed after Ready was played by the client but unknown to the server, which then
+    refused everything; `ActionGuard` accepts it in the first 60 ticks and
+    `MultiplayerTestWindow.followPick` sends it at once.
+  - Four actions were missing from KryoNet's registration (`ExtraActions`; append only, the order is
+    the protocol). A peace request crashed on the missing screen (`PortAgent`).
 - Status: in game (self-test, one real client plus a headless player) the start panel shows, the
   early start works, and after picking a country and pressing Ready the client leaves the pick menu
   and plays. Headless: the clock holds at day 1 while a guest has not picked, and "Start without
@@ -330,12 +352,28 @@ the test again:
 - Multiplayer: `<game>/mods/aoc-loader/mptest.properties` (`MultiplayerSelfTest`): creates a
   lobby on the central server (`scenario`, `needed`), waits `waitPlayers` seconds, checks the start
   panel, presses "Start the match now", then either picks a free country and presses Ready
-  (`pick=true`) or presses "Start without waiting" unpicked (`pick=false`), plays `seconds`, saves
+  (`pick=true`) or presses "Start without waiting" unpicked (`pick=false`), plays `seconds`, checks
+  days, gold and that the server knows the player (`language` = the lobby's language), saves
   screenshots to `mods/aoc-loader/mptest/` and quits. A second player can be a headless
   `aoc.server.TestPlayer` started with `-javaagent:build/aoc-server.jar -Daoc.port=<lobby port>`;
   add `-Daoc.pick=false` for a player who never picks.
 
+**Run both of these after any change to multiplayer** (after `./build.sh`; each prints PASS or FAIL):
+
+- `tools/test-multiplayer.sh` (about 35 s): a real lobby service and match server with three headless
+  players in three languages, one through the tunnel relay. They click, justify and declare war,
+  attack, ask for peace and change country after Ready; results are read from the server's
+  snapshots, not from the client's own world. `--unpatched` must FAIL (it shows the test still sees
+  the original problems) and may run at the same time. `--server https://...` tests a running
+  central server. Logs: `build/mptest/logs`.
+- `tools/test-multiplayer-window.sh [language]` (about 75 s): the real game in a window, English, in a
+  German lobby, through the MULTIPLAYER window until gold comes in. Runs in `build/mpwindow` with its
+  own settings and saves and without Steam, so the installed game is not touched.
+
 ## Open work
+
+- Peace conferences after a war between players: the server has no screen to hold one, and how such
+  a war ends has not been tested.
 
 - A real two-client match through main menu > MULTIPLAYER, and "Start without waiting" with a
   real client that has not picked.

@@ -15,6 +15,9 @@ import java.util.List;
  * <pre>
  * java -cp "aoc-server.jar;desktop-0.63.jar" aoc.server.TestPlayer &lt;host&gt; [name] [seconds]
  * </pre>
+ *
+ * Options: {@code -Daoc.language=EN} plays in that language (default: the game's own, RU);
+ * {@code -Daoc.checks=attacker|defender|switcher} runs {@link MatchChecks} (used by {@link MatchTest}).
  */
 public final class TestPlayer {
     private static volatile boolean connected;
@@ -28,6 +31,7 @@ public final class TestPlayer {
     /** Snapshots seen, and country entries in them this client could not match by name (desync). */
     private static int snapshots, unknownCountries;
     private static java.lang.reflect.Field pendingSnapshots;
+    private static MatchChecks checks;
 
     /** Looks at the snapshots waiting in the client before update() applies them. */
     @SuppressWarnings("unchecked")
@@ -45,6 +49,7 @@ public final class TestPlayer {
                     snapshots++;
                     if (s.renamedCountries != null && !s.renamedCountries.isEmpty()) DedicatedServer.log("Renames: " + s.renamedCountries);
                     if (s.countries == null) continue;
+                    if (checks != null) checks.snapshot(s);
                     for (ru.ius.david.cgs.multiplayer.WorldStateSnapshot.CountrySnapshot c : s.countries) {
                         String to = s.renamedCountries == null ? null : s.renamedCountries.get(c.name);
                         if (!world.containsKey(c.name) && !(s.renamedCountries != null && s.renamedCountries.containsValue(c.name))
@@ -59,6 +64,15 @@ public final class TestPlayer {
         }
     }
 
+    /** With the player's loader as agent (instead of the server jar) the port goes through its hooks. */
+    private static void useLoaderPorts() {
+        try {
+            Class.forName("aoc.api.internal.Hooks").getMethod("setClientPorts", int.class, int.class).invoke(null, PortAgent.tcp(), PortAgent.udp());
+        } catch (ReflectiveOperationException e) {
+            // started with -javaagent:aoc-server.jar
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length < 1) {
             System.out.println("Usage: TestPlayer <host address> [name] [seconds to play]");
@@ -69,7 +83,10 @@ public final class TestPlayer {
         int seconds = args.length > 2 ? Integer.parseInt(args[2]) : 90;
 
         MPHeadlessEnv.install();
+        if (System.getProperty("aoc.language") != null) DedicatedServer.setLanguage(System.getProperty("aoc.language"));
+        useLoaderPorts();
         MultiplayerManager mp = new MultiplayerManager();
+        if (System.getProperty("aoc.checks") != null) checks = new MatchChecks(mp, System.getProperty("aoc.checks"));
         mp.setUiListener(new MultiplayerManager.MultiplayerListener() {
             @Override
             public void onConnected(int id) {
@@ -118,6 +135,10 @@ public final class TestPlayer {
                             DedicatedServer.log("Not picking a country (aoc.pick=false)");
                             return;
                         }
+                        if (checks != null) {
+                            checks.pick();
+                            return;
+                        }
                         // Like a real player in the game's pick menu: choose a country, then Ready.
                         List<String> names = new java.util.ArrayList<>();
                         for (ru.ius.david.cgs.game.CountryState s : gm.getWorldCountries().values()) names.add(s.getName());
@@ -159,6 +180,7 @@ public final class TestPlayer {
         while (!hostLost) {
             countSnapshots(mp);
             mp.update(0.05f);
+            if (checks != null && loaded && checks.step()) break;
             Thread.sleep(50);
             long now = System.currentTimeMillis();
             if (!connected && now - begin > 20_000) {
@@ -186,6 +208,11 @@ public final class TestPlayer {
                 }
                 if (now >= playUntil) break;
             }
+        }
+        if (checks != null) {
+            boolean ok = checks.report(hostLost, unknownCountries, snapshots);
+            mp.shutdown();
+            System.exit(ok ? 0 : 1);
         }
         boolean pass = !hostLost && loaded && lastDay > firstDay && unknownCountries == 0;
         DedicatedServer.log("RESULT: " + (pass ? "PASS" : "FAIL") + " - connected, game started, days " + firstDay + " -> " + lastDay

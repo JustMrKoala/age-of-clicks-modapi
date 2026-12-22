@@ -30,13 +30,13 @@ rm -rf "$OUT" && mkdir -p "$OUT/loader" "$OUT/diplomacy"
 
 echo "== loader"
 javac --release 17 -nowarn -encoding UTF-8 -cp "$GAME_JAR${SEP}lib/asm-9.6.jar" -d "$OUT/loader" \
-  $(find loader/src -name '*.java')
+  $(find loader/src shared/src -name '*.java')
 (cd "$OUT/loader" && unzip -qo ../../lib/asm-9.6.jar -x 'META-INF/*' module-info.class)
 printf 'central_server=%s\n' "$CENTRAL" > "$OUT/loader/aoc-build.properties"
 
 echo "== dedicated server"
 mkdir -p "$OUT/server"
-javac --release 17 -nowarn -encoding UTF-8 -cp "$GAME_JAR${SEP}lib/asm-9.6.jar" -d "$OUT/server" $(find server/src -name '*.java')
+javac --release 17 -nowarn -encoding UTF-8 -cp "$GAME_JAR${SEP}lib/asm-9.6.jar" -d "$OUT/server" $(find server/src shared/src -name '*.java')
 # PortAgent rewrites the game's fixed ports, so the server jar carries ASM too.
 (cd "$OUT/server" && unzip -qo ../../lib/asm-9.6.jar -x 'META-INF/*' module-info.class)
 printf 'Main-Class: aoc.server.DedicatedServer\nPremain-Class: aoc.server.PortAgent\nImplementation-Title: Age of Clicks Dedicated Server\n' > "$OUT/server.mf"
@@ -120,7 +120,7 @@ if [[ "${1:-}" == "--dist" ]]; then
   SDK="dist/AgeOfClicks-ModAPI-SDK-$VERSION"
   mkdir -p "$SDK/template"
   cp -r docs "$SDK/docs"
-  javadoc -quiet -Xdoclint:none -encoding UTF-8 -cp "$GAME_JAR${SEP}lib/asm-9.6.jar" -sourcepath loader/src \
+  javadoc -quiet -Xdoclint:none -encoding UTF-8 -cp "$GAME_JAR${SEP}lib/asm-9.6.jar" -sourcepath "loader/src${SEP}shared/src" \
     -d "$SDK/docs/javadoc" -doctitle "Age of Clicks Mod API $VERSION" -windowtitle "Age of Clicks Mod API" \
     aoc.api aoc.api.actions aoc.api.settings aoc.api.ui aoc.api.world 2>&1 | grep -v '^Loading\|^Constructing\|^Generating\|^Building\|^Standard' || true
   cp -r template/src template/resources template/build.sh template/build.bat "$SDK/template/"

@@ -18,6 +18,7 @@ public final class Agent {
     public static void premain(String args, Instrumentation inst) {
         // Hooks first, so no game class can load before it is patched.
         inst.addTransformer(new HookTransformer(), false);
+        inst.addTransformer(new aoc.net.NetPatches(), false);
         File gameDir = locateGameDir();
         ModManager.init(gameDir);
         ModManager.discoverMods();

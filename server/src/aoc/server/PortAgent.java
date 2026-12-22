@@ -19,6 +19,9 @@ import java.util.Set;
  *   <li>Buffers: the game's 4 MB KryoNet buffers become {@link NetGuard#bufferSize()}.</li>
  *   <li>Sends: every send in {@code GameServer} goes through {@link NetGuard}, so a slow player
  *       gets fewer snapshots (or is dropped) instead of crashing the match.</li>
+ *   <li>{@link aoc.net.NetPatches}: the multiplayer repairs shared with the loader.</li>
+ *   <li>{@code cgsGame.getScreen()}: the game shows toasts from inside its rules (a player asking for
+ *       peace, a proxy war); here there is no game window, so those actions died half way.</li>
  * </ul>
  */
 public final class PortAgent {
@@ -36,7 +39,51 @@ public final class PortAgent {
 
     public static int udp() { return Integer.getInteger("aoc.port", 54777); }
 
+    /** Stand-in for {@code game.getScreen()} on a server, where {@code game} is null. */
+    public static com.badlogic.gdx.Screen screen(ru.ius.david.cgs.cgsGame game) { return game == null ? null : game.getScreen(); }
+
+    private static final byte[] GET_SCREEN = "getScreen".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+
+    private static boolean contains(byte[] data, byte[] word) {
+        outer:
+        for (int i = 0; i <= data.length - word.length; i++) {
+            for (int k = 0; k < word.length; k++) if (data[i + k] != word[k]) continue outer;
+            return true;
+        }
+        return false;
+    }
+
+    private static final class NoScreen implements ClassFileTransformer {
+        @Override
+        public byte[] transform(ClassLoader l, String name, Class<?> c, ProtectionDomain d, byte[] bytes) {
+            if (name == null || !name.startsWith("ru/ius/david/cgs/") || !contains(bytes, GET_SCREEN)) return null;
+            ClassReader reader = new ClassReader(bytes);
+            ClassWriter writer = new ClassWriter(reader, 0);
+            reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
+                @Override
+                public MethodVisitor visitMethod(int acc, String m, String desc, String sig, String[] ex) {
+                    return new MethodVisitor(Opcodes.ASM9, super.visitMethod(acc, m, desc, sig, ex)) {
+                        @Override
+                        public void visitMethodInsn(int op, String owner, String mName, String mDesc, boolean itf) {
+                            if (op == Opcodes.INVOKEVIRTUAL && owner.equals("ru/ius/david/cgs/cgsGame") && mName.equals("getScreen")) {
+                                super.visitMethodInsn(Opcodes.INVOKESTATIC, "aoc/server/PortAgent", "screen",
+                                        "(Lru/ius/david/cgs/cgsGame;)Lcom/badlogic/gdx/Screen;", false);
+                            } else {
+                                super.visitMethodInsn(op, owner, mName, mDesc, itf);
+                            }
+                        }
+                    };
+                }
+            }, 0);
+            return writer.toByteArray();
+        }
+    }
+
     public static void premain(String args, Instrumentation inst) {
+        if (aoc.net.NetPatches.enabled()) {
+            inst.addTransformer(new aoc.net.NetPatches());
+            inst.addTransformer(new NoScreen());
+        }
         inst.addTransformer(new ClassFileTransformer() {
             @Override
             public byte[] transform(ClassLoader l, String name, Class<?> c, ProtectionDomain d, byte[] bytes) {

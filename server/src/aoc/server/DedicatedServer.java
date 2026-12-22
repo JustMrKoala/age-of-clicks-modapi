@@ -48,6 +48,8 @@ public final class DedicatedServer {
     private final boolean requireReady;
     private final boolean autoStart;
     private final int startSpeed;
+    /** Language of the country names in this match, a code from SettingsManager.SUPPORTED_LANGUAGES. */
+    private final String language;
     /** Seconds a lobby may stay empty before the server exits (0 = never); used by the lobby service. */
     private final int idleTimeout;
     /** File the lobby service reads to list this match (null = none). */
@@ -74,7 +76,7 @@ public final class DedicatedServer {
 
     private DedicatedServer(Properties p) {
         // -Daoc.<key>=... overrides server.properties; the lobby service starts matches that way.
-        for (String key : new String[]{"name", "scenario", "host_player", "min_players", "require_ready", "auto_start", "speed", "idle_timeout"}) {
+        for (String key : new String[]{"name", "scenario", "host_player", "min_players", "require_ready", "auto_start", "speed", "idle_timeout", "language"}) {
             String v = System.getProperty("aoc." + key);
             if (v != null) p.setProperty(key, v);
         }
@@ -88,6 +90,7 @@ public final class DedicatedServer {
         autoStart = Boolean.parseBoolean(p.getProperty("auto_start", "true").trim());
         startSpeed = Integer.parseInt(p.getProperty("speed", "1").trim());
         idleTimeout = Integer.parseInt(p.getProperty("idle_timeout", "0").trim());
+        language = p.getProperty("language", "RU").trim().toUpperCase(java.util.Locale.ROOT);
         String status = System.getProperty("aoc.status");
         statusFile = status == null ? null : new File(status);
     }
@@ -109,6 +112,7 @@ public final class DedicatedServer {
         log("Age of Clicks dedicated server " + VERSION + " - '" + name + "', scenario " + scenario);
         log("Players join with the game's multiplayer on port " + PortAgent.tcp() + " (TCP) / " + PortAgent.udp() + " (UDP).");
         MPHeadlessEnv.install();
+        setLanguage(language);
         mp = new MultiplayerManager();
         mp.setUiListener(new Listener());
         mp.hostGame(scenario, name);
@@ -118,13 +122,19 @@ public final class DedicatedServer {
         boolean hadPlayersInGame = false;
         long emptySince = System.currentTimeMillis();
         long nextStatus = 0;
+        Simulation simulation = new Simulation();
+        long lastStep = System.nanoTime();
         while (running) {
             String cmd;
             while ((cmd = commands.poll()) != null) handle(cmd.trim());
             if (holdTicks) holdClock();
             relabelHost();
-            mp.update(0.05f);
-            Thread.sleep(50);
+            long step = System.nanoTime();
+            float elapsed = Math.min(1f, (step - lastStep) / 1e9f);
+            lastStep = step;
+            mp.update(elapsed);
+            if (worldLoaded && !holdTicks && aoc.net.NetPatches.enabled()) simulation.advance(elapsed);
+            Thread.sleep(Math.max(5, 50 - (System.nanoTime() - step) / 1_000_000));
             long now = System.currentTimeMillis();
             if (statusFile != null && now >= nextStatus) {
                 writeStatus();
@@ -152,6 +162,32 @@ public final class DedicatedServer {
         if (statusFile != null) statusFile.delete();
         log("Server stopped.");
         return 0;
+    }
+
+    /**
+     * Countries are keyed by their name in this language. Players with our loader follow it whatever
+     * their own language (see {@link aoc.net.MatchLanguage}); others must happen to play in it.
+     */
+    static void setLanguage(String code) {
+        ru.ius.david.cgs.game.SettingsManager s = ru.ius.david.cgs.game.SettingsManager.getInstance();
+        if (!java.util.Arrays.asList(ru.ius.david.cgs.game.SettingsManager.SUPPORTED_LANGUAGES).contains(code)) {
+            log("Unknown language " + code + "; using " + s.getLanguage());
+            return;
+        }
+        s.setLanguage(code);
+        ru.ius.david.cgs.game.LanguageManager.getInstance().init();
+    }
+
+    /** Players already named in the log, by id. */
+    private final java.util.Set<Integer> languagesLogged = new java.util.HashSet<>();
+
+    private void logLanguages() {
+        for (NetworkProtocol.PlayerInfo p : guests()) {
+            if (!languagesLogged.add(p.playerId)) continue;
+            String l = aoc.net.MatchLanguage.of(p);
+            log(p.playerName + (l != null ? " plays in " + l + "; country names are in " + language
+                    : " has an older mod loader: works only if their game is in " + language));
+        }
     }
 
     /** One line of JSON for the lobby service: who is in, how many are needed, and the state. */
@@ -452,6 +488,7 @@ public final class DedicatedServer {
                 log("Lobby: " + count + " player(s)" + (state.gameStarted ? " (game running)" : ""));
                 lastCount = count;
             }
+            logLanguages();
             maybeStart();
         }
 

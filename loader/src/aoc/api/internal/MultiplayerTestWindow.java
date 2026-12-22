@@ -93,6 +93,7 @@ final class MultiplayerTestWindow {
     void tick(float delta) {
         if (pendingJoin != null) finishJoin(delta);
         pollJoinedLobby(delta);
+        followPick();
         if (window == null || !window.isOpen()) return;
         sinceRefresh += delta;
         if (sinceRefresh >= REFRESH_SECONDS) {
@@ -186,7 +187,7 @@ final class MultiplayerTestWindow {
         setStatus("Creating the lobby...", false);
         CentralServer s = server;
         int count = needed;
-        s.create(title, scenario, count, name.text().trim()).whenComplete((c, err) -> Gdx.app.postRunnable(() -> {
+        s.create(title, scenario, count, name.text().trim(), matchLanguage()).whenComplete((c, err) -> Gdx.app.postRunnable(() -> {
             if (err != null) {
                 setStatus(reason(err), true);
                 return;
@@ -207,6 +208,13 @@ final class MultiplayerTestWindow {
             }, "aoc-join-delay").start();
             setStatus("Lobby created; joining...", false);
         }));
+    }
+
+    /** Country names in the match are in its creator's language; the self-test can ask for another. */
+    static volatile String testLanguage;
+
+    private static String matchLanguage() {
+        return testLanguage != null ? testLanguage : ru.ius.david.cgs.game.SettingsManager.getInstance().getLanguage();
     }
 
     /** Joins a central-server lobby on {@code port}, or a direct host when {@code host} is given. */
@@ -447,6 +455,48 @@ final class MultiplayerTestWindow {
             Log.error("Changing the player count failed", err);
             ui.toast("Could not change the player count: " + reason(err), 6);
         });
+    }
+
+    /** The country last sent by {@link #followPick()}, so each change goes out once. */
+    private static int sentPick = -1;
+
+    /**
+     * The game sends the chosen country only when Ready is pressed, but starts with the one that is
+     * selected when everyone is ready. A change in between is sent here; when another player already
+     * has that country, the selection jumps back to the one the server has for us.
+     */
+    private void followPick() {
+        try {
+            if (!(Gdx.app.getApplicationListener() instanceof cgsGame g)) return;
+            ru.ius.david.cgs.multiplayer.MultiplayerManager mp = g.getActiveMultiplayerManager();
+            if (mp == null || !mp.isGameStarted() || !pickingCountries()) {
+                sentPick = -1;
+                return;
+            }
+            ru.ius.david.cgs.MapScreen map = ru.ius.david.cgs.MapScreen.getActiveInstance();
+            Field f = ru.ius.david.cgs.MapScreen.class.getDeclaredField("countrySelectMenu");
+            f.setAccessible(true);
+            ru.ius.david.cgs.menus.CGSCountrySelectMenu menu = (ru.ius.david.cgs.menus.CGSCountrySelectMenu) f.get(map);
+            ru.ius.david.cgs.multiplayer.NetworkProtocol.LobbyState lobby = mp.getLatestLobbyState();
+            if (menu == null || !menu.isLocalReady() || menu.getSelectedCountry() == null || lobby == null || lobby.players == null) return;
+            int selected = menu.getSelectedCountry().colorKey, registered = -1;
+            boolean taken = false;
+            for (ru.ius.david.cgs.multiplayer.NetworkProtocol.PlayerInfo p : lobby.players) {
+                if (p.playerId == mp.getLocalPlayerId()) registered = p.selectedColorKey;
+                else if (p.selectedColorKey == selected) taken = true;
+            }
+            if (registered == -1 || selected == registered) return;
+            if (taken) {
+                ru.ius.david.cgs.CountryData mine = ru.ius.david.cgs.game.GameManager.getInstance().getWarManager().getCountryData(registered);
+                if (mine != null) map.selectCountryFromFinder(mine);
+                ui.toast("Another player already has that country", 4);
+            } else if (selected != sentPick) {
+                sentPick = selected;
+                mp.selectCountry(selected);
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            // The server also accepts the final choice when the match begins.
+        }
     }
 
     static boolean pickingCountries() {

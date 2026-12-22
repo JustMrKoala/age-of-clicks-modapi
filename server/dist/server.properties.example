@@ -13,5 +13,9 @@ min_players=2
 require_ready=true
 auto_start=true
 
+# Language of the country names (RU, EN, DE, FR, ES, IT, PT, TR, ZH, ZH_TW, JA, KO, AR). Players with
+# the mod loader 0.9.3 or newer can play in any language; others need the same one as here.
+language=EN
+
 # Game speed once the match starts: 1, 2, 4, 8 or 16. Change it live with the 'speed' command.
 speed=1
